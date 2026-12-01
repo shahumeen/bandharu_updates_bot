@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 import os
 from handlers import *
 from send_messages import notify_job
+from webapp.server import start_webapp, stop_webapp
 
 TOKEN = os.getenv("BOT_API")
 FOLLOWME_API_KEY = os.getenv("FOLLOWME_API")
@@ -21,6 +22,8 @@ app = (
     .read_timeout(45)
     .write_timeout(45)
     .concurrent_updates(True)
+    .post_init(start_webapp)
+    .post_shutdown(stop_webapp)
     .build()
 )
 
@@ -42,6 +45,7 @@ if __name__ == "__main__":
     app.add_handler(CommandHandler("islandchannels", islandchannels))
     app.add_handler(CommandHandler("islandstats", island_stats))
     app.add_handler(CommandHandler("vesselstats", vessel_stats))
+    app.add_handler(CommandHandler("app", open_app))
     # admin
     app.add_handler(CommandHandler("addchannel", addchannel))
     app.add_handler(CommandHandler("channeladdvessel", channelsubvessel))

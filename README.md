@@ -30,6 +30,25 @@ All commands work in private chats and also works in groups where the bot is pre
 - /islandstats <island_name> — Get yesterday’s daily stats for an island (peak hour(s), most active vessels, longest trips, etc.)
 - /vesselstats — Need to  implement
 - /islandchannels — Link to curated island update channels
+- /app — Open the Bandharu Mini App (also available from the bot's menu button)
+
+
+## Mini App (Telegram WebApp)
+
+A Telegram Mini App lives in `webapp/` and opens inside Telegram from the bot's menu button or /app (private chats only). It offers:
+
+- **Live**: vessels at sea or in port right now, today's arrivals by hour, busiest islands, fleet at sea by type, and an activity feed for your islands and vessels (or everywhere)
+- **Explore**: search any island or vessel, island channels, and the fleet broken down by type
+- **Island pages**: today's arrivals/departures, vessels docked right now, yesterday's stats (movements by hour, most frequent vessels, where arrivals came from, vessel types) and recent movements
+- **Vessel pages**: live status, follower count, call and map buttons, 7-day stats (arrivals per day, time at sea, sailing hours, most visited islands, longest trip) and recent movements
+- **My Subs**: follow and unfollow islands and vessels with one tap (same 20/20 limits as the bot)
+- **Settings**: departure alerts on/off, usage, how alerts work
+
+How it works:
+- `webapp/server.py` runs an aiohttp server inside the bot's event loop (started by PTB `post_init`), so it shares the process and the database with the bot
+- Every `/api/*` request must carry Telegram's signed `initData` in the `X-Telegram-Init-Data` header; it is verified with the bot token (`webapp/auth.py`), so users can only read and change their own settings
+- `webapp/data.py` holds the queries; it reuses `model_helpers` (subscribe/unsubscribe with limits) and `stats_calculator`
+- The frontend is plain HTML/CSS/JS in `webapp/static/`, with no build step. It follows the user's Telegram theme
 
 Limits and behavior:
 - You can subscribe to at most 10 islands and 10 vessels
@@ -115,6 +134,9 @@ Create a .env file (or configure Heroku config vars) with:
 - FOLLOWME_API — FollowMe.mv public API key (Get key from  info@followme.mv / https://followme.mv/api/)
 - ADMIN_CHAT_ID — Telegram chat id allowed to run admin commands
 - DATABASE_URL — Optional (Postgres URL, recommended on Heroku). Falls back to local SQLite if unset
+- WEBAPP_URL — Public HTTPS URL where the Mini App is served (e.g. https://your-app.herokuapp.com/). When set, the bot's menu button opens the Mini App and /app works
+- PORT — Port for the Mini App web server (Heroku sets this). Defaults to 8080
+- WEBAPP_HOST — Interface to bind (default 0.0.0.0); WEBAPP_ENABLED=0 disables the web server
 
 Optional/implicit:
 - DYNO — Used on Heroku to enforce SSL for DATABASE_URL
@@ -142,14 +164,15 @@ Tips:
 ## Deployment (Heroku)
 
 This repo is configured for Heroku:
-- Procfile: `bot: python app.py`
+- Procfile: `web: python app.py` (use the `web` process type so Heroku routes HTTPS traffic to the Mini App; the bot itself still uses long polling)
 - runtime.txt: Python 3.12.7
 
 Typical steps (high‑level):
 1) Create a Heroku app and add a Postgres add‑on
 2) Set config vars: BOT_API, FOLLOWME_API, ADMIN_CHAT_ID, DATABASE_URL
 3) Push the code to Heroku (git push heroku main)
-4) Scale the bot dyno: `heroku ps:scale bot=1`
+4) Scale the dyno: `heroku ps:scale web=1` (and `bot=0` if you previously used a `bot` process)
+5) Set `WEBAPP_URL` to your app's HTTPS URL. Optionally register it in @BotFather (Bot Settings → Configure Mini App) to get a direct t.me link
 
 Notes:
 - On first boot, the bot runs an initial sync to avoid flooding users

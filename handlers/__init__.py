@@ -10,6 +10,7 @@ from .users import (
     unsub,
     islandchannels,
     toggledepartures,
+    open_app,
     send_main_menu,
     button_add_island,
     button_add_vessel,
@@ -58,6 +59,7 @@ __all__ = [
     "unsub",
     "islandchannels",
     "toggledepartures",
+    "open_app",
     "send_main_menu",
     # button handlers
     "button_add_island",

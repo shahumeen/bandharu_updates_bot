@@ -92,6 +92,7 @@ def _run_bot() -> None:
         islandchannels,
         island_stats,
         vessel_stats,
+        open_app,
         my_chat_member_update,
         unknown_command,
         # menu / button-based handlers and conversation pieces
@@ -154,6 +155,7 @@ def _run_bot() -> None:
     bot_main.app.add_handler(CommandHandler("islandchannels", islandchannels))
     bot_main.app.add_handler(CommandHandler("islandstats", island_stats))
     bot_main.app.add_handler(CommandHandler("vesselstats", vessel_stats))
+    bot_main.app.add_handler(CommandHandler("app", open_app))
 
     # Register command handlers (admin)
     bot_main.app.add_handler(CommandHandler("addchannel", addchannel))
@@ -213,6 +215,7 @@ def _run_bot() -> None:
             CommandHandler("addvessel", cancel_conversation),
             CommandHandler("addport", cancel_conversation),
             CommandHandler("islandchannels", cancel_conversation),
+            CommandHandler("app", cancel_conversation),
         ],
         allow_reentry=True,
     )

@@ -1,4 +1,6 @@
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton
+import os
+
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton, WebAppInfo
 from telegram.error import Forbidden, BadRequest
 from telegram.ext import ContextTypes, ConversationHandler
 
@@ -158,6 +160,10 @@ _Your friendly vessel tracking assistant for the Maldives_ 🌊
         reply_markup=reply_markup,
     )
 
+    # Deep link from /app in a group (t.me/<bot>?start=app): show the app button
+    if chat.type == "private" and context.args and context.args[0] == "app":
+        await open_app(update, context)
+
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Show a friendly help with commands and examples."""
@@ -195,6 +201,8 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 • <b>📣 Island Channels</b> – <i>Browse public island update channels</i>
 
 • <b>❓ Help</b> – <i>Show this help message again</i>
+
+• <b>/app</b> – <i>Open the Bandharu app: manage subscriptions, live vessel status and stats in one place</i>
 
 <pre>💡 Quick Tips:</pre>
 • You need at least <b>ONE</b> vessel subscription to get alerts
@@ -716,6 +724,42 @@ Ask @shahumeen to add it\! 💬"""
         text=text,
         parse_mode="MarkdownV2",
         disable_web_page_preview=True,
+    )
+
+
+async def open_app(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Send a button that opens the Telegram Mini App."""
+    chat = update.effective_chat
+    url = (os.getenv("WEBAPP_URL") or "").strip()
+    if not url:
+        await context.bot.send_message(
+            chat_id=chat.id, text="📱 The app isn't available right now. Please try again later."
+        )
+        return
+
+    if chat.type != "private":
+        # Mini App buttons only work in private chats
+        me = await context.bot.get_me()
+        await context.bot.send_message(
+            chat_id=chat.id,
+            text="📱 The Bandharu app opens in a private chat with the bot.",
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton("Open in private chat", url=f"https://t.me/{me.username}?start=app")]]
+            ),
+        )
+        return
+
+    await context.bot.send_message(
+        chat_id=chat.id,
+        text=(
+            "📱 <b>Bandharu App</b>\n\n"
+            "Manage your islands and vessels, see which vessels are at sea right now, "
+            "and browse island and vessel stats."
+        ),
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🚢 Open App", web_app=WebAppInfo(url=url))]]
+        ),
     )
 
 
