@@ -407,16 +407,10 @@
           </div>
         </div>
         ${vesselStatsHtml(stats)}
-        ${trackPts >= 2 ? `<div class="track-wrap"><div class="section-h">Where it went <small>last 7 days</small></div>
-          <div class="card"><div id="trackmap"></div></div>
-          <div class="note">Islands visited, joined in order. Straight lines, not the actual sailing path.</div></div>` : ""}
         <div class="section-h">Recent movements</div>
         ${events(v.recent, { showVessel: false })}`;
       wireFollow("vessel", v, render);
-      dropMaps();
-      if (trackPts >= 2) drawTrack(v.track);
     };
-    const trackPts = (v.track || []).filter((t) => t.lat != null).length;
     render();
   }
 
@@ -506,182 +500,9 @@
       ${types.length > 1 ? `<div class="section-h">By vessel type</div>${rankBars(types)}` : ""}`;
   }
 
-
-  // ---------------------------------------------------------------- map
-  // Leaflet + leaflet.heat are bundled in /static/vendor and loaded on first use.
-  let leafletReady = null;
-  function loadLeaflet() {
-    if (leafletReady) return leafletReady;
-    const css = document.createElement("link");
-    css.rel = "stylesheet"; css.href = "/static/vendor/leaflet.css?v=1.9.4";
-    document.head.appendChild(css);
-    const script = (src) => new Promise((ok, fail) => {
-      const el = document.createElement("script");
-      el.src = src; el.onload = ok; el.onerror = fail;
-      document.head.appendChild(el);
-    });
-    leafletReady = script("/static/vendor/leaflet.js?v=1.9.4").then(() => script("/static/vendor/leaflet-heat.js?v=0.2.0"));
-    leafletReady.catch(() => { leafletReady = null; });
-    return leafletReady;
-  }
-  let activeMaps = [];
-  function dropMaps() { activeMaps.forEach((m) => m.remove()); activeMaps = []; }
-
-  const isDark = () => (tg && tg.colorScheme) ? tg.colorScheme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-  const MV_BOUNDS = [[-0.75, 72.6], [7.15, 73.8]];
-  function baseMap(el, opts = {}) {
-    const map = L.map(el, Object.assign({ zoomControl: false, attributionControl: true, minZoom: 5, maxZoom: 15 }, opts));
-    // OpenStreetMap standard tiles: no API key needed. Dark mode darkens them with a CSS filter.
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      className: isDark() ? "tiles-dark" : "",
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · Islands: Dept. of Judicial Administration',
-    }).addTo(map);
-    map.attributionControl.setPrefix(false);
-    activeMaps.push(map);
-    return map;
-  }
-  const accent = () => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#2481cc";
-
-  // Gently curved line between two islands (so A→B and B→A don't overlap).
-  function arc(a, b, bend = 0.18) {
-    const [y1, x1] = a, [y2, x2] = b;
-    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
-    const cx = mx - (y2 - y1) * bend, cy = my + (x2 - x1) * bend;
-    const pts = [];
-    for (let i = 0; i <= 20; i++) {
-      const t = i / 20, u = 1 - t;
-      pts.push([u * u * y1 + 2 * u * t * cy + t * t * y2, u * u * x1 + 2 * u * t * cx + t * t * x2]);
-    }
-    return pts;
-  }
-
-  let mapRange = "today", mapRoutes = true;
-  async function viewMap() {
-    document.body.classList.add("mapview");
-    view.innerHTML = `
-      <div id="map"></div>
-      <div class="map-ctl">
-        <div class="seg" id="mseg">
-          <button data-r="today" class="${mapRange === "today" ? "on" : ""}">Today</button>
-          <button data-r="7d" class="${mapRange === "7d" ? "on" : ""}">Last 7 days</button>
-        </div>
-        <div class="map-row">
-          <button class="pill ${mapRoutes ? "on" : ""}" id="mroutes">🧭 Routes</button>
-          <div id="mreplay" class="replay"></div>
-        </div>
-        <div class="map-label" id="mlabel">Loading…</div>
-      </div>
-      <div class="map-note" id="mnote"></div>`;
-    await loadLeaflet();
-    const map = baseMap("map");
-    map.fitBounds(MV_BOUNDS);
-    L.control.zoom({ position: "bottomright" }).addTo(map);
-
-    const data = await api("/map?range=" + mapRange);
-    const pts = data.points;
-    const maxTrips = Math.max(1, ...pts.map((p) => p.trips));
-    // maxZoom 5: leaflet.heat dims points below its maxZoom, so keep full strength at every zoom we use.
-    const radius = () => Math.max(18, Math.min(70, 18 + (map.getZoom() - 6) * 10));
-    const heat = L.heatLayer([], { radius: radius(), blur: radius() * 0.75, maxZoom: 5, max: 1, minOpacity: 0.3,
-      gradient: { 0.2: "#2b83ba", 0.45: "#abdda4", 0.65: "#ffffbf", 0.82: "#fdae61", 1.0: "#d7191c" } }).addTo(map);
-    map.on("zoomend", () => heat.setOptions({ radius: radius(), blur: radius() * 0.75 }));
-
-    // Heat for one hour (replay) or for the whole range.
-    const hourMax = mapRange === "today" ? Math.max(1, ...pts.flatMap((p) => p.hourly)) : 1;
-    function showHeat(hour) {
-      const w = (p) => hour == null ? p.trips / maxTrips : p.hourly[hour] / hourMax;
-      heat.setLatLngs(pts.filter((p) => w(p) > 0).map((p) => [p.lat, p.lon, Math.max(0.15, w(p))]));
-      const total = hour == null ? pts.reduce((a, p) => a + p.trips, 0) : pts.reduce((a, p) => a + p.hourly[hour], 0);
-      const when = hour == null ? (mapRange === "today" ? "All day" : "Last 7 days") : `${String(hour).padStart(2, "0")}:00`;
-      document.getElementById("mlabel").textContent = `${when} · ${plural(total, "trip")} · ${plural(pts.length, "island")}`;
-    }
-
-    // Routes under the island dots.
-    const routeLayer = L.layerGroup();
-    const maxR = Math.max(1, ...data.routes.map((r) => r.trips));
-    data.routes.slice().reverse().forEach((r) => {
-      const k = r.trips / maxR;
-      L.polyline(arc([r.from.lat, r.from.lon], [r.to.lat, r.to.lon]), {
-        color: accent(), weight: 1.2 + 5 * k, opacity: 0.25 + 0.6 * k, lineCap: "round",
-      }).bindPopup(`<b>${esc(r.from.name)} → ${esc(r.to.name)}</b><br>${plural(r.trips, "trip")} · usually ${esc(r.typical)}`).addTo(routeLayer);
-    });
-    if (mapRoutes) routeLayer.addTo(map);
-
-    pts.forEach((p) => {
-      L.circleMarker([p.lat, p.lon], { radius: 3 + 5 * Math.sqrt(p.trips / maxTrips), weight: 1.5, color: "#fff", fillColor: accent(), fillOpacity: 0.95 })
-        .bindPopup(`<b>${esc(p.name)}</b>${p.atoll_name ? `<br><span class="muted">${esc(p.atoll_name)}</span>` : ""}
-          <br>${plural(p.trips, "trip")} in · ${plural(p.departures, "departure")}<br><a href="#/port/${p.id}">Open island ›</a>`)
-        .addTo(map);
-    });
-    if (pts.length) map.fitBounds(L.latLngBounds(pts.map((p) => [p.lat, p.lon])).pad(0.15), { maxZoom: 9 });
-    showHeat(null);
-
-    // Replay (today only): step through the hours up to now.
-    const replay = document.getElementById("mreplay");
-    if (mapRange === "today") {
-      const nowH = Number(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", hourCycle: "h23" }).format(new Date()));
-      replay.innerHTML = `<button class="pill" id="mplay">▶ Replay</button><input type="range" id="mhour" min="0" max="${nowH}" value="${nowH}" aria-label="Hour">`;
-      const slider = document.getElementById("mhour"), play = document.getElementById("mplay");
-      let timer = null;
-      const stop = () => { clearInterval(timer); timer = null; play.textContent = "▶ Replay"; };
-      slider.addEventListener("input", () => { stop(); showHeat(Number(slider.value)); });
-      play.addEventListener("click", () => {
-        haptic("select");
-        if (timer) { stop(); showHeat(null); slider.value = nowH; return; }
-        let h = 0; play.textContent = "■ Stop";
-        const step = () => {
-          if (h > nowH) { stop(); showHeat(null); return; }
-          slider.value = h; showHeat(h); h++;
-        };
-        step(); timer = setInterval(step, 650);
-      });
-      map.on("unload", stop);
-    }
-
-    document.getElementById("mroutes").addEventListener("click", (ev) => {
-      mapRoutes = !mapRoutes; haptic("select");
-      ev.currentTarget.classList.toggle("on", mapRoutes);
-      mapRoutes ? routeLayer.addTo(map) : routeLayer.remove();
-    });
-    document.querySelectorAll("#mseg button").forEach((b) => b.addEventListener("click", () => {
-      if (b.dataset.r === mapRange) return;
-      mapRange = b.dataset.r; haptic("select");
-      dropMaps(); viewMap();
-    }));
-    if (data.unmapped) {
-      document.getElementById("mnote").textContent = `${plural(data.unmapped, "island")} with activity ${data.unmapped === 1 ? "isn't" : "aren't"} on the map yet`;
-    }
-  }
-
-  // Small map on the vessel page: islands visited in order.
-  async function drawTrack(track) {
-    const el = document.getElementById("trackmap");
-    if (!el) return;
-    const pts = track.filter((t) => t.lat != null);
-    try { await loadLeaflet(); } catch (_) { el.closest(".track-wrap").remove(); return; }
-    if (!document.body.contains(el)) return;
-    const map = baseMap(el, { scrollWheelZoom: false });
-    const line = pts.map((t) => [t.lat, t.lon]);
-    L.polyline(line, { color: accent(), weight: 2.5, opacity: 0.7, dashArray: "4 6" }).addTo(map);
-    const seen = new Map();
-    pts.forEach((t, i) => seen.set(t.port.id, { t, i }));
-    seen.forEach(({ t, i }) => {
-      const last = i === pts.length - 1;
-      L.circleMarker([t.lat, t.lon], { radius: last ? 7 : 4.5, weight: 2, color: "#fff", fillColor: last ? "#e5484d" : accent(), fillOpacity: 1 })
-        .bindPopup(`<b>${esc(t.port.name)}</b><br>${last ? "Latest: " : "Last visit: "}${when(t.time)}<br><a href="#/port/${t.port.id}">Open island ›</a>`)
-        .addTo(map);
-    });
-    const lastPt = pts[pts.length - 1];
-    L.tooltip({ permanent: true, direction: "top", offset: [0, -8], className: "track-tip" })
-      .setLatLng([lastPt.lat, lastPt.lon]).setContent("Latest: " + esc(lastPt.port.name)).addTo(map);
-    map.fitBounds(L.latLngBounds(line).pad(0.25), { maxZoom: 11 });
-  }
-
   // ---------------------------------------------------------------- router
   const routes = [
     [/^#\/home$/, viewHome, "home"],
-    [/^#\/map$/, viewMap, "map"],
     [/^#\/explore$/, viewExplore, "explore"],
     [/^#\/subs$/, viewSubs, "subs"],
     [/^#\/vessel\/(\d+)$/, viewVessel, null],
@@ -696,8 +517,6 @@
     const args = (hash.match(re) || []).slice(1);
     const seq = ++renderSeq;
 
-    dropMaps();
-    document.body.classList.remove("mapview");
     document.body.classList.toggle("detail", !tab);
     document.querySelectorAll("#tabbar a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
     if (tg) tab ? tg.BackButton.hide() : tg.BackButton.show();

@@ -31,7 +31,6 @@ from model_helpers import (
 )
 from stats_calculator import get_daily_port_stats, get_vessel_stats
 from utils import _format_duration
-from webapp.geo import port_coords
 
 MV_TZ = ZoneInfo("Indian/Maldives")
 MAX_SUBSCRIPTIONS = 20  # mirrors the limit enforced in model_helpers
@@ -522,32 +521,7 @@ def get_vessel(tg_user: dict, vessel_id: int) -> dict | None:
         "subscribed": subscribed,
         "followers": followers,
         "recent": _recent_events(where=(PortLog.vessel == v.id), limit=20),
-        "track": vessel_track(v.id),
     }
-
-
-def vessel_track(vessel_id: int, days: int = 7) -> list[dict]:
-    """Islands the vessel arrived at over the last ``days``, oldest first, with coordinates."""
-    coords = port_coords()
-    since = datetime.now(timezone.utc) - timedelta(days=days)
-    track = []
-    for log in (
-        PortLog.select(PortLog, Port)
-        .join(Port)
-        .where((PortLog.vessel == vessel_id) & (PortLog.event == "arrival") & (PortLog.timestamp >= since))
-        .order_by(PortLog.timestamp, PortLog.id)
-    ):
-        c = coords.get(log.port.id)
-        track.append(
-            {
-                "port": {"id": log.port.id, "name": log.port.name},
-                "time": iso(log.timestamp),
-                "lat": c["lat"] if c else None,
-                "lon": c["lon"] if c else None,
-            }
-        )
-    return track
-
 
 
 def get_port(tg_user: dict, port_id: int) -> dict | None:
@@ -645,81 +619,3 @@ def get_popular(limit: int = 8) -> dict:
         "vessels": [{**vessel_brief(v), "followers": v.n} for v in vessel_rows],
         "ports": [{"id": p.id, "name": p.name, "followers": p.n} for p in port_rows],
     }
-
-
-
-# -------------------------
-# Map
-# -------------------------
-_map_cache: dict = {}
-MAP_TTL = 60
-
-
-def get_map(range_: str = "today") -> dict:
-    """Island activity + routes with coordinates, for the heatmap."""
-    range_ = "7d" if range_ == "7d" else "today"
-    with _overview_lock:
-        hit = _map_cache.get(range_)
-        if hit and time.time() - hit[0] < MAP_TTL:
-            return hit[1]
-
-    coords = port_coords()
-    since = mv_today_start_utc() if range_ == "today" else datetime.now(timezone.utc) - timedelta(days=7)
-
-    trips: Counter = Counter()
-    departures: Counter = Counter()
-    hourly: dict = defaultdict(lambda: [0] * 24)
-    for port_id, event, ts in (
-        PortLog.select(PortLog.port, PortLog.event, PortLog.timestamp)
-        .where(PortLog.timestamp >= since)
-        .tuples()
-    ):
-        if event == "arrival":
-            trips[port_id] += 1
-            if range_ == "today":
-                dt = to_dt(ts)
-                if dt:
-                    hourly[port_id][dt.astimezone(MV_TZ).hour] += 1
-        else:
-            departures[port_id] += 1
-
-    active = set(trips) | set(departures)
-    names = {p.id: p.name for p in Port.select(Port.id, Port.name).where(Port.id.in_(list(active)))} if active else {}
-    points = []
-    for pid in sorted(active, key=lambda x: -trips[x]):
-        c = coords.get(pid)
-        if not c:
-            continue
-        point = {
-            "id": pid,
-            "name": names.get(pid, "?"),
-            "lat": c["lat"],
-            "lon": c["lon"],
-            "atoll_name": c.get("atoll_name"),
-            "trips": trips[pid],
-            "departures": departures[pid],
-        }
-        if range_ == "today":
-            point["hourly"] = hourly[pid]
-        points.append(point)
-
-    routes = []
-    for r in _route_rows(_trips(since), typical=_typical_route_times(), limit=200):
-        a, b = coords.get(r["from"]["id"]), coords.get(r["to"]["id"])
-        if a and b:
-            r["from"].update(lat=a["lat"], lon=a["lon"])
-            r["to"].update(lat=b["lat"], lon=b["lon"])
-            routes.append(r)
-        if len(routes) >= 60:
-            break
-
-    data = {
-        "range": range_,
-        "points": points,
-        "routes": routes,
-        "unmapped": sum(1 for pid in active if pid not in coords),
-        "unmapped_names": sorted(names[pid] for pid in active if pid not in coords and pid in names)[:20],
-    }
-    with _overview_lock:
-        _map_cache[range_] = (time.time(), data)
-    return data

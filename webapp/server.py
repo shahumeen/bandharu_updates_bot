@@ -167,10 +167,6 @@ async def popular(_request: web.Request) -> web.Response:
     return _json(await _run(data.get_popular))
 
 
-async def map_data(request: web.Request) -> web.Response:
-    return _json(await _run(data.get_map, request.query.get("range", "today")))
-
-
 def create_app(bot_token: str) -> web.Application:
     app = web.Application(middlewares=[auth_middleware])
     app[BOT_TOKEN_KEY] = bot_token
@@ -191,7 +187,6 @@ def create_app(bot_token: str) -> web.Application:
     app.router.add_get(r"/api/ports/{obj_id:\d+}/stats", port_stats)
     app.router.add_get("/api/channels", channels)
     app.router.add_get("/api/popular", popular)
-    app.router.add_get("/api/map", map_data)
     return app
 
 

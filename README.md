@@ -38,30 +38,12 @@ All commands work in private chats and also works in groups where the bot is pre
 A Telegram Mini App lives in `webapp/` and opens inside Telegram from the bot's menu button or /app (private chats only). It offers:
 
 - **Live**: vessels at sea or in port right now, trips today and vessels moved (with ▲/▼ vs the same time last week), trips by hour, busiest islands, most active vessels, popular routes with typical travel time, fleet at sea by type, and an activity feed for your islands and vessels (or everywhere)
-- **Map**: heatmap of island activity (today or last 7 days), route lines whose thickness shows how many trips ran each route, and a replay that animates today hour by hour. Tap an island for its numbers
 - **Explore**: search any island or vessel, most followed vessels and islands, island channels, and the fleet broken down by type
 - **Island pages**: today's trips in and departures, vessels docked right now, routes from/to the island over 7 days with typical travel time, yesterday's stats (movements by hour, most frequent vessels, where arrivals came from, vessel types) and recent movements
-- **Vessel pages**: live status, a small map of the islands it visited in the last 7 days, follower count, call and map buttons, 7-day stats (trips per day, time at sea, sailing hours, most visited islands, longest trip) and recent movements
+- **Vessel pages**: live status, follower count, call and map buttons, 7-day stats (trips per day, time at sea, sailing hours, most visited islands, longest trip) and recent movements
 - **My Subs**: departure alerts switch at the top, then follow/unfollow islands and vessels with one tap (same 20/20 limits as the bot), how alerts work, and support links
 
 A *trip* is a completed arrival, the same definition the bot's /islandstats and /vesselstats use. Routes pair a vessel's departure with its next arrival at a different island (gaps over 24h are ignored).
-
-### Map data and island matching
-
-Island coordinates come from [judiciarymv/dhivehi-data](https://github.com/judiciarymv/dhivehi-data) (MIT, copied into `webapp/geodata/`). It covers the 189 inhabited islands. FollowMe port names are matched to it automatically:
-
-1. A row in `webapp/geodata/overrides.csv` (always wins)
-2. Same name after ignoring case, accents, punctuation and doubled letters ("Male" = "Maale"). An atoll prefix such as `K. Maafushi` picks the atoll
-3. A very close spelling ("Kulhudufushi" → Kulhudhuffushi)
-4. If a name exists in several atolls, the one near the islands its vessels travel between
-
-Ports that aren't inhabited islands (resorts, airport, industrial islands) need a row in `overrides.csv` with coordinates. To see what's matched and what's missing, run this in the bot folder:
-
-```bash
-python -m webapp.geo
-```
-
-Add rows for the ports it lists, then restart the bot. Map tiles come from OpenStreetMap (no API key needed; © OpenStreetMap contributors). Leaflet and leaflet.heat are bundled in `webapp/static/vendor/` (licences in `LICENSES.txt`).
 
 How it works:
 - `webapp/server.py` runs an aiohttp server inside the bot's event loop (started by PTB `post_init`), so it shares the process and the database with the bot

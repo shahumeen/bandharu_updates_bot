@@ -22,7 +22,7 @@ from models import (
     Vessel,
     VesselSubscription,
 )
-from webapp import data, geo
+from webapp import data
 from webapp.auth import InitDataError, sign_init_data, validate_init_data
 from webapp.server import INIT_DATA_HEADER, create_app
 
@@ -60,39 +60,6 @@ class AuthTests(unittest.TestCase):
             validate_init_data("", TOKEN)
 
 
-class GeoTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.gaz = geo.Gazetteer()
-
-    def test_normalize(self):
-        self.assertEqual(geo.normalize("Maale"), geo.normalize("Malé"))
-        self.assertEqual(geo.normalize("Male'"), "male")
-
-    def test_exact_and_prefix(self):
-        self.assertEqual(self.gaz.match("Male")["island"], "Maale")
-        m = self.gaz.match("K. Maafushi")
-        self.assertEqual((m["how"], m["atoll"], m["island"]), ("exact", "K", "Maafushi"))
-        self.assertEqual(self.gaz.match("Maafushi (K)")["atoll"], "K")
-
-    def test_ambiguous_needs_atoll(self):
-        self.assertEqual(self.gaz.match("Thinadhoo")["how"], "ambiguous")
-        self.assertEqual(self.gaz.match("GDh. Thinadhoo")["atoll"], "GDh")
-
-    def test_override_and_fuzzy(self):
-        self.assertEqual(self.gaz.match("Hulhumalé")["how"], "override")
-        m = self.gaz.match("Kulhudufushi")
-        self.assertEqual((m["how"], m["island"]), ("fuzzy", "Kulhudhuffushi"))
-        self.assertEqual(self.gaz.match("Some Resort")["how"], "unmatched")
-
-    def test_ambiguous_resolved_by_neighbours(self):
-        candidates = self.gaz.match("Guraidhoo")["candidates"]  # K. and Th. Guraidhoo
-        maafushi = self.gaz.match("Maafushi")  # Kaafu atoll, next door to K. Guraidhoo
-        pick = geo.resolve_by_neighbours(candidates, {10: 5}, {10: maafushi})
-        self.assertEqual(pick["atoll"], "K")
-        self.assertIsNone(geo.resolve_by_neighbours(candidates, {}, {}))
-
-
 class ApiTests(AioHTTPTestCase):
     async def get_application(self):
         return create_app(TOKEN)
@@ -106,8 +73,6 @@ class ApiTests(AioHTTPTestCase):
         self.test_db.create_tables(MODELS)
         data._overview_cache.update(at=0.0, data=None)
         data._route_cache.update(at=0.0, data=None)
-        data._map_cache.clear()
-        geo.reset_cache()
 
         now = datetime.now(timezone.utc)
         self.male = Port.create(name="Male")
@@ -179,30 +144,6 @@ class ApiTests(AioHTTPTestCase):
     async def test_subscribe_unknown(self):
         status, body = await self.req("POST", "/api/subscriptions", json={"type": "vessel", "id": 999})
         self.assertEqual((status, body["error"]), (400, "no_vessel"))
-
-    async def test_map(self):
-        Port.create(name="Some Resort")  # no coordinates
-        PortLog.create(vessel=self.speed, port=Port.get(Port.name == "Some Resort"), event="arrival",
-                       timestamp=datetime.now(timezone.utc) - timedelta(minutes=1))
-        status, m = await self.req("GET", "/api/map?range=today")
-        self.assertEqual(status, 200)
-        by_name = {p["name"]: p for p in m["points"]}
-        self.assertEqual(set(by_name), {"Male", "Hulhumale"})
-        self.assertEqual(by_name["Hulhumale"]["trips"], 1)
-        self.assertEqual(len(by_name["Male"]["hourly"]), 24)
-        self.assertEqual(m["unmapped"], 1)
-        self.assertEqual(m["unmapped_names"], ["Some Resort"])
-        self.assertEqual([(r["from"]["name"], r["to"]["name"]) for r in m["routes"]], [("Male", "Hulhumale")])
-        self.assertIn("lat", m["routes"][0]["from"])
-
-        status, m7 = await self.req("GET", "/api/map?range=7d")
-        self.assertEqual((status, m7["range"]), (200, "7d"))
-        self.assertNotIn("hourly", m7["points"][0])
-
-    async def test_vessel_track(self):
-        _, v = await self.req("GET", "/api/vessels/1")
-        self.assertEqual([t["port"]["name"] for t in v["track"]], ["Male", "Hulhumale"])
-        self.assertTrue(all(t["lat"] is not None for t in v["track"]))
 
     async def test_popular(self):
         await self.req("POST", "/api/subscriptions", json={"type": "vessel", "id": 2})
