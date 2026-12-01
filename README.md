@@ -161,6 +161,49 @@ Tips:
 - The database file vessels_bot.db will appear locally when DATABASE_URL is not set
 
 
+## Deployment (Linux server)
+
+The bot uses long polling, but the Mini App must be reachable over **HTTPS** (Telegram rejects plain HTTP Mini App URLs).
+
+1) Run the bot as usual (`python app.py`). The Mini App server listens on `PORT` (default 8080); set `WEBAPP_HOST=127.0.0.1` so only the reverse proxy can reach it
+2) Point a domain at the server and put a reverse proxy with TLS in front, e.g. nginx + certbot:
+
+```nginx
+server {
+    server_name bandharu.example.com;
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    # certbot --nginx -d bandharu.example.com adds the listen 443 ssl / certificate lines
+}
+```
+
+(Caddy is a one-liner alternative: `bandharu.example.com { reverse_proxy 127.0.0.1:8080 }`, with automatic HTTPS.)
+
+3) Set `WEBAPP_URL=https://bandharu.example.com/` in `.env` and restart the bot. On startup it logs `Menu button set to Mini App at ...`
+4) Check it: `curl https://bandharu.example.com/healthz` should return `ok`
+
+A minimal systemd unit (`/etc/systemd/system/bandharu.service`):
+
+```ini
+[Unit]
+Description=Bandharu Updates Bot
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/bandharu_updates_bot
+ExecStart=/opt/bandharu_updates_bot/.venv/bin/python app.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+
 ## Deployment (Heroku)
 
 This repo is configured for Heroku:
