@@ -225,3 +225,4 @@ body.mapview main { max-width: none; padding: 0; }
 .leaflet-popup-content a { font-weight: 600; }
 .leaflet-container .leaflet-control-attribution { font-size: 9.5px; }
 .track-tip { font-weight: 600; font-size: 12px; }
+.tiles-dark { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(.9); }

@@ -61,7 +61,7 @@ Ports that aren't inhabited islands (resorts, airport, industrial islands) need 
 python -m webapp.geo
 ```
 
-Add rows for the ports it lists, then restart the bot. Map tiles are © OpenStreetMap contributors and © CARTO. Leaflet and leaflet.heat are bundled in `webapp/static/vendor/` (licences in `LICENSES.txt`).
+Add rows for the ports it lists, then restart the bot. Map tiles come from OpenStreetMap (no API key needed; © OpenStreetMap contributors). Leaflet and leaflet.heat are bundled in `webapp/static/vendor/` (licences in `LICENSES.txt`).
 
 How it works:
 - `webapp/server.py` runs an aiohttp server inside the bot's event loop (started by PTB `post_init`), so it shares the process and the database with the bot

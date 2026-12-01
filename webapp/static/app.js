@@ -531,9 +531,11 @@
   const MV_BOUNDS = [[-0.75, 72.6], [7.15, 73.8]];
   function baseMap(el, opts = {}) {
     const map = L.map(el, Object.assign({ zoomControl: false, attributionControl: true, minZoom: 5, maxZoom: 15 }, opts));
-    L.tileLayer(`https://{s}.basemaps.cartocdn.com/${isDark() ? "dark_all" : "light_all"}/{z}/{x}/{y}{r}.png`, {
-      subdomains: "abcd",
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a> · Islands: Dept. of Judicial Administration',
+    // OpenStreetMap standard tiles: no API key needed. Dark mode darkens them with a CSS filter.
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      className: isDark() ? "tiles-dark" : "",
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · Islands: Dept. of Judicial Administration',
     }).addTo(map);
     map.attributionControl.setPrefix(false);
     activeMaps.push(map);
