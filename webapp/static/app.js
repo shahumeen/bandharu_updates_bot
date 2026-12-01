@@ -115,9 +115,24 @@
       : esc(e.vessel.type || "");
     const href = showVessel ? `#/vessel/${e.vessel.id}` : `#/port/${e.port.id}`;
     return `<a class="row" href="${href}">
-      <div class="ic">${arr ? "🟢" : "🔵"}</div>
+      <div class="ic">${arr ? "🟢" : "🔴"}</div>
       <div class="main"><div class="t">${title}</div><div class="s">${sub}</div></div>
       <div class="end time">${when(e.time)}</div></a>`;
+  }
+  // "▲ 12% vs last week" badge; nothing when last week had no data.
+  function delta(now, last) {
+    if (!last) return "";
+    const pct = Math.round(((now - last) / last) * 100);
+    if (pct === 0) return `<div class="delta">same as last week</div>`;
+    return `<div class="delta ${pct > 0 ? "up" : "down"}">${pct > 0 ? "▲" : "▼"} ${Math.abs(pct)}% vs last week</div>`;
+  }
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  function routeList(list, empty = "No completed trips yet") {
+    if (!list || !list.length) return `<div class="card"><div class="empty">${empty}</div></div>`;
+    return `<div class="card">${list.map((r) => `
+      <a class="row" href="#/port/${r.to.id}"><div class="ic">🧭</div>
+        <div class="main"><div class="t">${esc(r.from.name)} → ${esc(r.to.name)}</div><div class="s">usually ${esc(r.typical)}</div></div>
+        <div class="end">${plural(r.trips, "trip")}</div></a>`).join("")}</div>`;
   }
   function events(list, opts) {
     if (!list || !list.length) return `<div class="card"><div class="empty">No movements yet</div></div>`;
@@ -195,15 +210,21 @@
       <div class="tiles">
         <div class="tile"><div class="v">${f.at_sea}</div><div class="l"><span class="dot sea"></span>At sea now</div></div>
         <div class="tile"><div class="v">${f.in_port}</div><div class="l"><span class="dot port"></span>In port now</div></div>
-        <div class="tile"><div class="v">${t.arrivals}</div><div class="l">Arrivals today</div></div>
-        <div class="tile"><div class="v">${t.active_vessels}</div><div class="l">Vessels moved today</div></div>
+        <div class="tile"><div class="v">${t.trips}</div><div class="l">Trips today</div>${delta(ov.compare.today.trips, ov.compare.last_week.trips)}</div>
+        <div class="tile"><div class="v">${t.active_vessels}</div><div class="l">Vessels moved today</div>${delta(ov.compare.today.vessels, ov.compare.last_week.vessels)}</div>
       </div>
 
-      <div class="section-h">Arrivals by hour <small>today</small></div>
+      <div class="section-h">Trips by hour <small>today</small></div>
       <div class="card pad">${barChart(t.hourly_arrivals.map((v, i) => (i > nowH ? 0 : v)), hours24, { labelEvery: 3 })}</div>
 
-      <div class="section-h">Busiest islands <small>today</small></div>
+      <div class="section-h">Busiest islands <small>trips today</small></div>
       ${rankBars(t.busiest_ports.map((p) => ({ label: p.name, value: p.arrivals, href: "#/port/" + p.id })))}
+
+      <div class="section-h">Most active vessels <small>trips today</small></div>
+      ${rankBars(t.most_active_vessels.map((v) => ({ label: v.name, value: v.trips, href: "#/vessel/" + v.id })))}
+
+      <div class="section-h">Popular routes <small>today</small></div>
+      ${routeList(t.routes)}
 
       ${typeRows.length ? `<div class="section-h">At sea by type</div>${rankBars(typeRows)}` : ""}
 
@@ -257,11 +278,15 @@
     run();
   }
   async function exploreDefault() {
-    const [ov, ch] = await Promise.all([api("/overview"), api("/channels")]);
+    const [ov, ch, pop] = await Promise.all([api("/overview"), api("/channels"), api("/popular")]);
     const types = Object.entries(ov.fleet.by_type).slice(0, 8).map(([k, v]) => ({ label: k, value: v }));
     return `
-      <div class="section-h">Busiest islands today</div>
+      <div class="section-h">Busiest islands <small>trips today</small></div>
       ${rankBars(ov.today.busiest_ports.map((p) => ({ label: p.name, value: p.arrivals, href: "#/port/" + p.id })))}
+      ${pop.vessels.length ? `<div class="section-h">Most followed vessels</div>
+        ${rankBars(pop.vessels.map((v) => ({ label: v.name, value: v.followers, href: "#/vessel/" + v.id })))}` : ""}
+      ${pop.ports.length ? `<div class="section-h">Most followed islands</div>
+        ${rankBars(pop.ports.map((p) => ({ label: p.name, value: p.followers, href: "#/port/" + p.id })))}` : ""}
       <div class="section-h">Fleet by type <small>${ov.fleet.total} vessels · ${ov.ports_total} islands</small></div>
       ${rankBars(types)}
       ${ch.length ? `<div class="section-h">Island channels</div><div class="card">${ch.map((c) => `
@@ -276,7 +301,7 @@
     const portRows = m.ports.map((p) => `
       <div class="row"><a class="row plain" style="padding:0;min-height:0" href="#/port/${p.id}">
         <div class="ic">🏝</div><div class="main"><div class="t">${esc(p.name)}</div>
-        <div class="s">${p.arrivals_today} arrivals today · ${p.vessels_in_port} in port</div></div></a>
+        <div class="s">${plural(p.arrivals_today, "trip")} today · ${p.vessels_in_port} in port</div></div></a>
         <button class="icon-btn" data-unsub="port" data-id="${p.id}" data-name="${esc(p.name)}">Remove</button></div>`).join("");
     const vesselRows = m.vessels.map((v) => `
       <div class="row"><a class="row plain" style="padding:0;min-height:0" href="#/vessel/${v.id}">
@@ -292,48 +317,20 @@
     view.innerHTML = `
       <div class="page-title">My Subscriptions</div>
       <div class="page-sub">Tap an item for live status and stats</div>
+
+      <div class="card">
+        <label class="row" style="cursor:pointer">
+          <div class="ic">🚦</div>
+          <div class="main"><div class="t">Departure alerts</div><div class="s" id="dep-sub">${m.settings.notify_on_departure ? "On: you get arrivals and departures" : "Off: you only get arrivals"}</div></div>
+          <span class="switch"><input type="checkbox" id="dep" ${m.settings.notify_on_departure ? "checked" : ""}><span></span></span>
+        </label>
+      </div>
       ${hint}
       <div class="section-h">Islands <small>${m.ports.length}/${m.limits.ports}</small></div>
       <div class="card">${portRows || `<div class="empty">No islands yet</div>`}</div>
       <div class="section-h">Vessels <small>${m.vessels.length}/${m.limits.vessels}</small></div>
       <div class="card">${vesselRows || `<div class="empty">No vessels yet</div>`}</div>
-      <div class="btn-row"><a class="btn" href="#/explore">＋ Add island or vessel</a></div>`;
-
-    view.querySelectorAll("[data-unsub]").forEach((b) => b.addEventListener("click", () => {
-      const doIt = async () => {
-        b.disabled = true;
-        if (await setSubscribed(b.dataset.unsub, Number(b.dataset.id), false)) viewSubs();
-        else b.disabled = false;
-      };
-      const msg = `Stop following ${b.dataset.name}?`;
-      if (tg && tg.showConfirm && initData) tg.showConfirm(msg, (ok) => ok && doIt());
-      else if (confirm(msg)) doIt();
-    }));
-  }
-
-  async function viewSettings() {
-    view.innerHTML = `<div class="page-title">Settings</div><div class="page-sub">&nbsp;</div>${loading(1)}`;
-    const m = await loadMe(true);
-    const joined = m.user.date_joined ? fmtDay.format(new Date(m.user.date_joined)) + " " + new Date(m.user.date_joined).getFullYear() : "";
-    view.innerHTML = `
-      <div class="page-title">Settings</div>
-      <div class="page-sub">${esc(m.user.first_name)}${m.user.username ? " · @" + esc(m.user.username) : ""}${joined ? " · member since " + joined : ""}</div>
-
-      <div class="section-h">Notifications</div>
-      <div class="card">
-        <label class="row" style="cursor:pointer">
-          <div class="ic">🚦</div>
-          <div class="main"><div class="t">Departure alerts</div><div class="s">Also notify when vessels leave an island</div></div>
-          <span class="switch"><input type="checkbox" id="dep" ${m.settings.notify_on_departure ? "checked" : ""}><span></span></span>
-        </label>
-      </div>
-      <div class="note">Arrival alerts are always on. This setting applies to your private chat with the bot.</div>
-
-      <div class="section-h">Your usage</div>
-      <div class="kv">
-        <div class="tile"><div class="v">${m.ports.length}<small> / ${m.limits.ports}</small></div><div class="l">Islands</div></div>
-        <div class="tile"><div class="v">${m.vessels.length}<small> / ${m.limits.vessels}</small></div><div class="l">Vessels</div></div>
-      </div>
+      <div class="btn-row"><a class="btn" href="#/explore">＋ Add island or vessel</a></div>
 
       <div class="section-h">How alerts work</div>
       <div class="card pad" style="font-size:14px">
@@ -355,6 +352,7 @@
       try {
         const r = await api("/me/settings", { method: "POST", body: { notify_on_departure: dep.checked } });
         dep.checked = r.notify_on_departure;
+        document.getElementById("dep-sub").textContent = r.notify_on_departure ? "On: you get arrivals and departures" : "Off: you only get arrivals";
         me = null;
         toast(r.notify_on_departure ? "Departure alerts on" : "Departure alerts off");
       } catch (_) {
@@ -362,6 +360,17 @@
         toast("Couldn't save. Try again.");
       }
     });
+
+    view.querySelectorAll("[data-unsub]").forEach((b) => b.addEventListener("click", () => {
+      const doIt = async () => {
+        b.disabled = true;
+        if (await setSubscribed(b.dataset.unsub, Number(b.dataset.id), false)) viewSubs();
+        else b.disabled = false;
+      };
+      const msg = `Stop following ${b.dataset.name}?`;
+      if (tg && tg.showConfirm && initData) tg.showConfirm(msg, (ok) => ok && doIt());
+      else if (confirm(msg)) doIt();
+    }));
   }
 
   function followButtons(kind, obj) {
@@ -416,13 +425,13 @@
     return `
       <div class="section-h">Last 7 days <small>${period}</small></div>
       <div class="kv">
-        <div class="tile"><div class="v">${trips}</div><div class="l">Arrivals</div></div>
+        <div class="tile"><div class="v">${trips}</div><div class="l">Trips</div></div>
         <div class="tile"><div class="v">${esc(s.active_time || "0m")}</div><div class="l">Time at sea</div></div>
         <div class="tile"><div class="v">${(s.visited_islands_ranked || []).length}</div><div class="l">Islands visited</div></div>
         <div class="tile"><div class="v">${lt ? esc(lt.duration) : "–"}</div><div class="l">Longest trip</div></div>
       </div>
       ${lt ? `<div class="note">Longest: ${esc(lt.from)} → ${esc(lt.to)}, departed ${esc(lt.departure)}</div>` : ""}
-      <div class="section-h">Arrivals per day</div>
+      <div class="section-h">Trips per day</div>
       <div class="card pad">${barChart(daily.map((d) => d.arrivals), daily.map((d) => d.day), { valueLabels: true })}</div>
       <div class="section-h">When it sails <small>minutes at sea by hour</small></div>
       <div class="card pad">${barChart(hourly, hours24, { labelEvery: 3 })}</div>
@@ -446,8 +455,8 @@
 
         <div class="section-h">Today</div>
         <div class="tiles">
-          <div class="tile"><div class="v">${p.today.arrivals}</div><div class="l"><span class="dot port"></span>Arrivals</div></div>
-          <div class="tile"><div class="v">${p.today.departures}</div><div class="l"><span class="dot sea"></span>Departures</div></div>
+          <div class="tile"><div class="v">${p.today.arrivals}</div><div class="l"><span class="dot port"></span>Trips in (arrivals)</div></div>
+          <div class="tile"><div class="v">${p.today.departures}</div><div class="l"><span class="dot dep"></span>Departures</div></div>
         </div>
 
         <div class="section-h">In port now <small>${p.in_port.length}</small></div>
@@ -455,6 +464,9 @@
           <a class="row" href="#/vessel/${v.id}"><div class="ic">${vesselIcon(v.type)}</div>
           <div class="main"><div class="t">${esc(v.name)}</div><div class="s">${esc(v.type || "")}</div></div>
           <div class="end">since ${when(v.status.since)}</div></a>`).join("")}</div>` : `<div class="card"><div class="empty">No vessels docked right now</div></div>`}
+
+        <div class="section-h">Routes from & to here <small>last 7 days</small></div>
+        ${routeList(p.routes, "No completed trips in the last 7 days")}
 
         ${portStatsHtml(stats)}
 
@@ -477,13 +489,13 @@
     return `
       <div class="section-h">Yesterday <small>${esc(s.date || "")}</small></div>
       <div class="kv">
-        <div class="tile"><div class="v">${s.total_trips ?? 0}</div><div class="l">Arrivals</div></div>
+        <div class="tile"><div class="v">${s.total_trips ?? 0}</div><div class="l">Trips</div></div>
         <div class="tile"><div class="v">${s.unique_vessels ?? 0}</div><div class="l">Different vessels</div></div>
       </div>
       ${lt ? `<div class="note">Longest trip in: ${lt.tie ? esc(lt.description) : `${esc(lt.vessel)} from ${esc(lt.from)} (${esc(lt.duration)})`}</div>` : ""}
       <div class="section-h">Movements by hour</div>
       <div class="card pad">${barChart(hourly, hours24, { labelEvery: 3 })}</div>
-      ${top.length ? `<div class="section-h">Most frequent vessels <small>arrivals</small></div>${rankBars(top)}` : ""}
+      ${top.length ? `<div class="section-h">Most frequent vessels <small>trips</small></div>${rankBars(top)}` : ""}
       ${origins.length ? `<div class="section-h">Arriving from</div>${rankBars(origins)}` : ""}
       ${types.length > 1 ? `<div class="section-h">By vessel type</div>${rankBars(types)}` : ""}`;
   }
@@ -493,12 +505,12 @@
     [/^#\/home$/, viewHome, "home"],
     [/^#\/explore$/, viewExplore, "explore"],
     [/^#\/subs$/, viewSubs, "subs"],
-    [/^#\/settings$/, viewSettings, "settings"],
     [/^#\/vessel\/(\d+)$/, viewVessel, null],
     [/^#\/port\/(\d+)$/, viewPort, null],
   ];
   let renderSeq = 0;
   async function router() {
+    if (location.hash === "#/settings") { location.replace("#/subs"); return; }
     const hash = location.hash || "#/home";
     const match = routes.find(([re]) => re.test(hash)) || routes[0];
     const [re, fn, tab] = match;

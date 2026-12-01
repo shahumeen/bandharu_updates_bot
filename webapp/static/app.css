@@ -14,6 +14,7 @@
   --sea: #1e88e5;
   --port: #2e9d5b;
   --idle: #9aa1a9;
+  --dep: #e5484d;
   --radius: 14px;
 }
 @media (prefers-color-scheme: dark) {
@@ -73,7 +74,7 @@ a.row:active, button.row:active { background: var(--bg2); }
 .tile .l { color: var(--hint); font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
 .tile .v small { font-size: 14px; font-weight: 500; color: var(--hint); }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
-.dot.sea { background: var(--sea); } .dot.port { background: var(--port); } .dot.idle { background: var(--idle); }
+.dot.sea { background: var(--sea); } .dot.dep { background: var(--dep); } .dot.port { background: var(--port); } .dot.idle { background: var(--idle); }
 
 /* ---------- chips & buttons ---------- */
 .chip {
@@ -83,7 +84,7 @@ a.row:active, button.row:active { background: var(--bg2); }
 .chip.sea { color: var(--sea); background: color-mix(in srgb, var(--sea) 14%, transparent); }
 .chip.port { color: var(--port); background: color-mix(in srgb, var(--port) 14%, transparent); }
 .chip.idle { color: var(--idle); background: color-mix(in srgb, var(--idle) 16%, transparent); }
-.chip.arr { color: var(--port); } .chip.dep { color: var(--sea); }
+.chip.arr { color: var(--port); } .chip.dep { color: var(--dep); }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -129,6 +130,10 @@ a.row:active, button.row:active { background: var(--bg2); }
 .hbar .track { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--bg2); margin-bottom: 8px; overflow: hidden; }
 .hbar .fill { height: 100%; border-radius: 3px; background: var(--accent); }
 .hbar a.lbl { color: var(--text); }
+
+.tile .delta { font-size: 11.5px; font-weight: 600; color: var(--hint); margin-top: 2px; }
+.tile .delta.up { color: var(--port); }
+.tile .delta.down { color: var(--dep); }
 
 .kv { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .kv .tile .v { font-size: 20px; }

@@ -37,12 +37,13 @@ All commands work in private chats and also works in groups where the bot is pre
 
 A Telegram Mini App lives in `webapp/` and opens inside Telegram from the bot's menu button or /app (private chats only). It offers:
 
-- **Live**: vessels at sea or in port right now, today's arrivals by hour, busiest islands, fleet at sea by type, and an activity feed for your islands and vessels (or everywhere)
-- **Explore**: search any island or vessel, island channels, and the fleet broken down by type
-- **Island pages**: today's arrivals/departures, vessels docked right now, yesterday's stats (movements by hour, most frequent vessels, where arrivals came from, vessel types) and recent movements
-- **Vessel pages**: live status, follower count, call and map buttons, 7-day stats (arrivals per day, time at sea, sailing hours, most visited islands, longest trip) and recent movements
-- **My Subs**: follow and unfollow islands and vessels with one tap (same 20/20 limits as the bot)
-- **Settings**: departure alerts on/off, usage, how alerts work
+- **Live**: vessels at sea or in port right now, trips today and vessels moved (with ▲/▼ vs the same time last week), trips by hour, busiest islands, most active vessels, popular routes with typical travel time, fleet at sea by type, and an activity feed for your islands and vessels (or everywhere)
+- **Explore**: search any island or vessel, most followed vessels and islands, island channels, and the fleet broken down by type
+- **Island pages**: today's trips in and departures, vessels docked right now, routes from/to the island over 7 days with typical travel time, yesterday's stats (movements by hour, most frequent vessels, where arrivals came from, vessel types) and recent movements
+- **Vessel pages**: live status, follower count, call and map buttons, 7-day stats (trips per day, time at sea, sailing hours, most visited islands, longest trip) and recent movements
+- **My Subs**: departure alerts switch at the top, then follow/unfollow islands and vessels with one tap (same 20/20 limits as the bot), how alerts work, and support links
+
+A *trip* is a completed arrival, the same definition the bot's /islandstats and /vesselstats use. Routes pair a vessel's departure with its next arrival at a different island (gaps over 24h are ignored).
 
 How it works:
 - `webapp/server.py` runs an aiohttp server inside the bot's event loop (started by PTB `post_init`), so it shares the process and the database with the bot

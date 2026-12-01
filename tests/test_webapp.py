@@ -72,6 +72,7 @@ class ApiTests(AioHTTPTestCase):
         self._bind.__enter__()
         self.test_db.create_tables(MODELS)
         data._overview_cache.update(at=0.0, data=None)
+        data._route_cache.update(at=0.0, data=None)
 
         now = datetime.now(timezone.utc)
         self.male = Port.create(name="Male")
@@ -144,6 +145,14 @@ class ApiTests(AioHTTPTestCase):
         status, body = await self.req("POST", "/api/subscriptions", json={"type": "vessel", "id": 999})
         self.assertEqual((status, body["error"]), (400, "no_vessel"))
 
+    async def test_popular(self):
+        await self.req("POST", "/api/subscriptions", json={"type": "vessel", "id": 2})
+        await self.req("POST", "/api/subscriptions", json={"type": "port", "id": self.male.id})
+        status, pop = await self.req("GET", "/api/popular")
+        self.assertEqual(status, 200)
+        self.assertEqual([(v["name"], v["followers"]) for v in pop["vessels"]], [("Speedy", 1)])
+        self.assertEqual([(p["name"], p["followers"]) for p in pop["ports"]], [("Male", 1)])
+
     async def test_settings_toggle(self):
         status, body = await self.req("POST", "/api/me/settings", json={"notify_on_departure": False})
         self.assertEqual((status, body["notify_on_departure"]), (200, False))
@@ -157,6 +166,18 @@ class ApiTests(AioHTTPTestCase):
         self.assertEqual(ov["fleet"]["in_port"], 1)
         self.assertEqual(len(ov["today"]["hourly_arrivals"]), 24)
         self.assertEqual(len(ov["recent"]), 4)
+        # Trips = arrivals. Today: Sea Star arrived twice (Male, Hulhumale)
+        self.assertEqual(ov["today"]["trips"], 2)
+        self.assertEqual(
+            [(v["name"], v["trips"]) for v in ov["today"]["most_active_vessels"]], [("Sea Star", 2)]
+        )
+        # One paired trip: Sea Star departed Male -> arrived Hulhumale, 30 minutes
+        self.assertEqual(len(ov["today"]["routes"]), 1)
+        route = ov["today"]["routes"][0]
+        self.assertEqual((route["from"]["name"], route["to"]["name"], route["trips"]), ("Male", "Hulhumale", 1))
+        self.assertEqual(route["typical"], "30m")
+        self.assertEqual(ov["compare"]["today"], {"trips": 2, "vessels": 2})
+        self.assertEqual(ov["compare"]["last_week"], {"trips": 0, "vessels": 0})
 
     async def test_feed_mine(self):
         _, feed = await self.req("GET", "/api/feed?scope=mine")
@@ -179,6 +200,7 @@ class ApiTests(AioHTTPTestCase):
         status, p = await self.req("GET", f"/api/ports/{self.hulhu.id}")
         self.assertEqual(status, 200)
         self.assertEqual([x["name"] for x in p["in_port"]], ["Sea Star"])
+        self.assertEqual([r["from"]["name"] for r in p["routes"]], ["Male"])
 
         status, _ = await self.req("GET", "/api/vessels/1/stats")
         self.assertEqual(status, 200)

@@ -163,6 +163,10 @@ async def channels(_request: web.Request) -> web.Response:
     return _json(await _run(data.list_channels))
 
 
+async def popular(_request: web.Request) -> web.Response:
+    return _json(await _run(data.get_popular))
+
+
 def create_app(bot_token: str) -> web.Application:
     app = web.Application(middlewares=[auth_middleware])
     app[BOT_TOKEN_KEY] = bot_token
@@ -182,6 +186,7 @@ def create_app(bot_token: str) -> web.Application:
     app.router.add_get(r"/api/ports/{obj_id:\d+}", port)
     app.router.add_get(r"/api/ports/{obj_id:\d+}/stats", port_stats)
     app.router.add_get("/api/channels", channels)
+    app.router.add_get("/api/popular", popular)
     return app
 
 

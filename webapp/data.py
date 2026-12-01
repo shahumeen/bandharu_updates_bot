@@ -5,6 +5,7 @@ via ``asyncio.to_thread`` from the aiohttp handlers, so they never block the
 bot's event loop.
 """
 
+import statistics
 import threading
 import time
 from collections import Counter, defaultdict
@@ -29,6 +30,7 @@ from model_helpers import (
     unsubscribe_user_from_vessel,
 )
 from stats_calculator import get_daily_port_stats, get_vessel_stats
+from utils import _format_duration
 
 MV_TZ = ZoneInfo("Indian/Maldives")
 MAX_SUBSCRIPTIONS = 20  # mirrors the limit enforced in model_helpers
@@ -253,6 +255,112 @@ def unsubscribe(tg_user: dict, kind: str, obj_id: int) -> dict:
 
 
 # -------------------------
+# Trips & routes
+# -------------------------
+MAX_TRIP = timedelta(hours=24)  # longer gaps are not one trip (vessel idle/offline)
+
+
+def _trips(since: datetime, until: datetime | None = None, port_id: int | None = None) -> list[dict]:
+    """Pair each vessel's departure with its next arrival at a different island.
+
+    A trip counts when its arrival falls in [since, until). Departures up to
+    MAX_TRIP before ``since`` are read so trips that started earlier still pair.
+    If port_id is given, only trips from or to that island are returned.
+    """
+    query = (
+        PortLog.select(PortLog.vessel, PortLog.port, PortLog.event, PortLog.timestamp)
+        .where(PortLog.timestamp >= since - MAX_TRIP)
+        .order_by(PortLog.vessel, PortLog.timestamp, PortLog.id)
+    )
+    if until is not None:
+        query = query.where(PortLog.timestamp < until)
+
+    trips = []
+    last_vessel, last_dep = None, None  # last_dep = (port_id, datetime)
+    for vessel_id, pid, event, ts in query.tuples():
+        if vessel_id != last_vessel:
+            last_vessel, last_dep = vessel_id, None
+        t = to_dt(ts)
+        if t is None:
+            continue
+        if event == "departure":
+            last_dep = (pid, t)
+            continue
+        if last_dep and last_dep[0] != pid and t >= since and t - last_dep[1] <= MAX_TRIP:
+            if port_id is None or port_id in (last_dep[0], pid):
+                trips.append(
+                    {
+                        "vessel_id": vessel_id,
+                        "from": last_dep[0],
+                        "to": pid,
+                        "departed": last_dep[1],
+                        "arrived": t,
+                        "seconds": (t - last_dep[1]).total_seconds(),
+                    }
+                )
+        last_dep = None
+    return trips
+
+
+def _route_rows(trips: list[dict], typical: dict | None = None, limit: int = 8) -> list[dict]:
+    """Group trips by (from, to): count + typical (median) travel time.
+
+    ``typical`` maps (from, to) -> median seconds from a longer window, so
+    "usually" stays stable when there are only a couple of trips today.
+    """
+    by_route: dict = defaultdict(list)
+    for t in trips:
+        by_route[(t["from"], t["to"])].append(t["seconds"])
+    top = sorted(by_route.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:limit]
+    ids = {pid for (a, b), _ in top for pid in (a, b)}
+    names = {p.id: p.name for p in Port.select().where(Port.id.in_(list(ids)))} if ids else {}
+    rows = []
+    for (a, b), secs in top:
+        med = (typical or {}).get((a, b)) or statistics.median(secs)
+        rows.append(
+            {
+                "from": {"id": a, "name": names.get(a, "?")},
+                "to": {"id": b, "name": names.get(b, "?")},
+                "trips": len(secs),
+                "typical_seconds": int(med),
+                "typical": _format_duration(med),
+            }
+        )
+    return rows
+
+
+_route_cache: dict = {"at": 0.0, "data": None}
+ROUTE_TTL = 300  # 7-day medians change slowly
+
+
+def _typical_route_times() -> dict:
+    """Median travel time per (from, to) over the last 7 days (cached)."""
+    with _overview_lock:
+        if _route_cache["data"] is not None and time.time() - _route_cache["at"] < ROUTE_TTL:
+            return _route_cache["data"]
+    by_route: dict = defaultdict(list)
+    for t in _trips(datetime.now(timezone.utc) - timedelta(days=7)):
+        by_route[(t["from"], t["to"])].append(t["seconds"])
+    data = {k: statistics.median(v) for k, v in by_route.items()}
+    with _overview_lock:
+        _route_cache.update(at=time.time(), data=data)
+    return data
+
+
+def _activity_between(start: datetime, end: datetime) -> dict:
+    """Trips (arrivals) and distinct vessels that moved in [start, end)."""
+    trips, vessels = (
+        PortLog.select(
+            fn.SUM(PortLog.event == "arrival"), fn.COUNT(PortLog.vessel.distinct())
+        )
+        .where((PortLog.timestamp >= start) & (PortLog.timestamp < end))
+        .tuples()
+        .get()
+    )
+    return {"trips": int(trips or 0), "vessels": int(vessels or 0)}
+
+
+# -------------------------
 # Overview / feed
 # -------------------------
 _overview_cache: dict = {"at": 0.0, "data": None}
@@ -278,6 +386,7 @@ def get_overview() -> dict:
         .where(PortLog.timestamp >= today)
     )
     arrivals_by_port: Counter = Counter()
+    arrivals_by_vessel: Counter = Counter()
     hourly = [0] * 24
     active_vessels = set()
     arrivals = departures = 0
@@ -286,6 +395,7 @@ def get_overview() -> dict:
         if log.event == "arrival":
             arrivals += 1
             arrivals_by_port[log.port_id] += 1
+            arrivals_by_vessel[log.vessel_id] += 1
             dt = to_dt(log.timestamp)
             if dt:
                 hourly[dt.astimezone(MV_TZ).hour] += 1
@@ -299,6 +409,25 @@ def get_overview() -> dict:
         for pid in top_port_ids
     ]
 
+    top_vessel_ids = [vid for vid, _c in arrivals_by_vessel.most_common(8)]
+    vessels_by_id = (
+        {v.id: v for v in Vessel.select().where(Vessel.id.in_(top_vessel_ids))} if top_vessel_ids else {}
+    )
+    most_active = [
+        {**vessel_brief(vessels_by_id[vid]), "trips": arrivals_by_vessel[vid]}
+        for vid in top_vessel_ids
+        if vid in vessels_by_id
+    ]
+
+    routes = _route_rows(_trips(today), typical=_typical_route_times())
+
+    now = datetime.now(timezone.utc)
+    week = timedelta(days=7)
+    compare = {
+        "today": {"trips": arrivals, "vessels": len(active_vessels)},
+        "last_week": _activity_between(today - week, now - week),
+    }
+
     data = {
         "generated_at": iso(datetime.now(timezone.utc)),
         "fleet": {
@@ -310,12 +439,16 @@ def get_overview() -> dict:
             "by_type": dict(fleet_by_type.most_common()),
         },
         "today": {
+            "trips": arrivals,  # a trip = a completed arrival
             "arrivals": arrivals,
             "departures": departures,
             "active_vessels": len(active_vessels),
             "hourly_arrivals": hourly,
             "busiest_ports": busiest,
+            "most_active_vessels": most_active,
+            "routes": routes,
         },
+        "compare": compare,
         "ports_total": Port.select().count(),
         "recent": _recent_events(limit=15),
     }
@@ -434,6 +567,9 @@ def get_port(tg_user: dict, port_id: int) -> dict | None:
             "departures": today_counts.get("departure", 0),
         },
         "in_port": in_port,
+        "routes": _route_rows(
+            _trips(datetime.now(timezone.utc) - timedelta(days=7), port_id=port.id), limit=8
+        ),
         "recent": _recent_events(where=(PortLog.port == port.id), limit=20),
     }
 
@@ -461,3 +597,25 @@ def list_channels() -> list[dict]:
         {"port": {"id": u.main_port.id, "name": u.main_port.name}, "username": u.username, "title": u.first_name}
         for u in rows
     ]
+
+
+def get_popular(limit: int = 8) -> dict:
+    """Most followed vessels and islands (aggregate counts only)."""
+    vessel_rows = (
+        Vessel.select(Vessel, fn.COUNT(VesselSubscription.id).alias("n"))
+        .join(VesselSubscription)
+        .group_by(Vessel.id)
+        .order_by(fn.COUNT(VesselSubscription.id).desc(), Vessel.name)
+        .limit(limit)
+    )
+    port_rows = (
+        Port.select(Port, fn.COUNT(PortSubscription.id).alias("n"))
+        .join(PortSubscription)
+        .group_by(Port.id)
+        .order_by(fn.COUNT(PortSubscription.id).desc(), Port.name)
+        .limit(limit)
+    )
+    return {
+        "vessels": [{**vessel_brief(v), "followers": v.n} for v in vessel_rows],
+        "ports": [{"id": p.id, "name": p.name, "followers": p.n} for p in port_rows],
+    }
